@@ -97,8 +97,10 @@ class FakeGoogleIssuer:
 
 class FakeEntraIssuer:
     def __init__(self, tenant_id: str = TENANT_ID, audience: str = ENTRA_AUDIENCE):
-        self.tenant_id = tenant_id
-        self.audience = audience
+        self.tenant_id = tenant_id.lower()
+        # Real Entra ID v2.0 tokens carry the application's bare client ID GUID in 'aud'.
+        cleaned = audience.strip()
+        self.audience = (cleaned[6:] if cleaned.startswith("api://") else cleaned).lower()
         self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.jwk = jwt.PyJWK(
             dict(

@@ -189,9 +189,13 @@ class MCPClientTests(unittest.TestCase):
         )
 
         by_name = {t.name: t for t in tools}
-        self.assertIn(".github/workflows/*", by_name["github_request_write_access"].description)
-        self.assertIn("1-24 hours", by_name["github_request_write_access"].description)
-        self.assertIn("never auto-request approval", by_name["github_request_write_access"].description)
+        req_desc = by_name["github_request_write_access"].description
+        self.assertIn(".github/workflows/*", req_desc)
+        self.assertIn("1-24 hours", req_desc)
+        self.assertIn("never auto-request approval", req_desc)
+        self.assertIn("Never claim that a push notification was delivered", req_desc)
+        self.assertIn("visually compare", req_desc)
+        self.assertIn("manually at the bookmarked verification_uri", req_desc)
         self.assertIn("cacheTtlSeconds=0", by_name["github_revoke_write_grant"].description)
 
         def invoke(tool_name: str, arguments: dict) -> dict:
@@ -239,6 +243,50 @@ class MCPClientTests(unittest.TestCase):
     def test_client_rejects_non_https_remote_url(self):
         with self.assertRaises(ValueError):
             GuardHttpClient("http://remote.example.org", token_provider=lambda: self.agent_tok)
+
+    def test_egress_proxy_auth_mode_omits_authorization_and_requires_https(self):
+        captured_headers: list[dict[str, str]] = []
+
+        def capturing_opener(req, timeout=30):
+            captured_headers.append({k.lower(): v for k, v in req.header_items()})
+            return FakeResponse(200, json.dumps({"allowed_owner": ALLOWED_OWNER}).encode("utf-8"))
+
+        client = GuardHttpClient.from_env(
+            {
+                "GITHUB_GUARD_URL": "https://github-guard.example.org",
+                "GITHUB_GUARD_AUTH_MODE": "egress_proxy",
+            }
+        )
+        client._opener = capturing_opener
+        result = client.get_policy()
+        self.assertEqual(result["allowed_owner"], ALLOWED_OWNER)
+        self.assertEqual(len(captured_headers), 1)
+        self.assertNotIn("authorization", captured_headers[0])
+
+        # egress_proxy strictly requires HTTPS (even loopback HTTP is rejected).
+        for bad_url in ("http://127.0.0.1:8080", "http://github-guard.example.org"):
+            with self.assertRaises(ValueError):
+                GuardHttpClient.from_env(
+                    {
+                        "GITHUB_GUARD_URL": bad_url,
+                        "GITHUB_GUARD_AUTH_MODE": "egress_proxy",
+                    }
+                )
+
+        # Cannot mix egress_proxy with a local token provider or pass an unknown auth mode.
+        with self.assertRaises(ValueError):
+            GuardHttpClient(
+                "https://github-guard.example.org",
+                token_provider=lambda: self.agent_tok,
+                egress_proxy=True,
+            )
+        with self.assertRaises(ValueError):
+            GuardHttpClient.from_env(
+                {
+                    "GITHUB_GUARD_URL": "https://github-guard.example.org",
+                    "GITHUB_GUARD_AUTH_MODE": "unsupported",
+                }
+            )
 
 
 if __name__ == "__main__":

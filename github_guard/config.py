@@ -222,9 +222,12 @@ def load_config(env: Mapping[str, str] | None = None) -> GuardConfig:
         store_blob_url = env.get("GUARD_STORE_BLOB_URL", "").strip()
         if not store_blob_url:
             raise ValueError("Missing GUARD_STORE_BLOB_URL")
+        entra_audience = env.get("ENTRA_AUDIENCE", "").strip()
+        if not RESOURCE_RE.fullmatch(entra_audience):
+            raise ValueError("Invalid ENTRA_AUDIENCE")
         entra = EntraConfig(
             tenant_id=env.get("ENTRA_TENANT_ID", "").strip(),
-            audience=env.get("ENTRA_AUDIENCE", "").strip(),
+            audience=entra_audience,
             agent_object_ids=tuple(v.strip() for v in env.get("ENTRA_AGENT_OBJECT_IDS", "").split(",") if v.strip()),
             egress_object_ids=tuple(v.strip() for v in env.get("ENTRA_EGRESS_OBJECT_IDS", "").split(",") if v.strip()),
             enrollment_object_ids=tuple(

@@ -1,11 +1,15 @@
 """Unit tests for fail-closed configuration loading in local and Azure modes."""
 
+import json
 import secrets
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import azure.functions as func
+
+import function_app
 from github_guard.config import load_config
 from tests.helpers import (
     AGENT_OID,
@@ -98,11 +102,51 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg_kv.github_private_key_pem, self.rsa_pem.strip())
             kv_mock.assert_called_once_with("https://example-kv.vault.azure.net", "github-app-private-key")
 
-        # Azure mode rejects non-HTTPS approval origin and non-official GitHub API URL.
+        # Azure mode rejects non-HTTPS approval origin, non-official GitHub API URL, and invalid ENTRA_AUDIENCE.
         with self.assertRaises(ValueError):
             load_config(dict(base_azure, APPROVAL_ORIGIN="http://localhost:8080"))
         with self.assertRaises(ValueError):
             load_config(dict(base_azure, GITHUB_API_BASE_URL="http://127.0.0.1:9999"))
+        with self.assertRaises(ValueError):
+            load_config(dict(base_azure, ENTRA_AUDIENCE="not-a-guid"))
+
+    def test_function_app_recovers_after_transient_cold_start_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = self._base_local_env(tmp)
+            cfg = load_config(env)
+            calls = {"count": 0}
+
+            def flaky_load_config():
+                calls["count"] += 1
+                if calls["count"] == 1:
+                    raise OSError("Transient Key Vault timeout")
+                return cfg
+
+            req = func.HttpRequest(
+                method="GET",
+                url="https://github-guard.example.org/api/healthz",
+                headers={},
+                body=b"",
+            )
+            previous_wsgi = function_app._wsgi_app
+            function_app._wsgi_app = None
+            try:
+                with patch.object(function_app, "load_config", side_effect=flaky_load_config):
+                    resp1 = function_app._dispatch(req)
+                    self.assertEqual(resp1.status_code, 503)
+                    self.assertIsNone(function_app._wsgi_app)
+
+                    resp2 = function_app._dispatch(req)
+                    self.assertEqual(resp2.status_code, 200)
+                    self.assertEqual(json.loads(resp2.get_body().decode("utf-8")), {"status": "ok"})
+                    self.assertIsNotNone(function_app._wsgi_app)
+
+                    # Subsequent request reuses cached WSGI app without re-loading config.
+                    resp3 = function_app._dispatch(req)
+                    self.assertEqual(resp3.status_code, 200)
+                    self.assertEqual(calls["count"], 2)
+            finally:
+                function_app._wsgi_app = previous_wsgi
 
     def test_rejects_bad_owner_grant_hours_and_forbidden_read_permissions(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -17,23 +17,21 @@ app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 
 _init_lock = threading.Lock()
 _wsgi_app = None
-_init_failed = False
 
 
 def _get_wsgi_app():
-    global _wsgi_app, _init_failed
-    if _wsgi_app is not None or _init_failed:
+    global _wsgi_app
+    if _wsgi_app is not None:
         return _wsgi_app
     with _init_lock:
-        if _wsgi_app is not None or _init_failed:
+        if _wsgi_app is not None:
             return _wsgi_app
         try:
             config = load_config()
             service = GitHubGuardService.from_config(config)
             _wsgi_app = create_wsgi_app(service)
         except Exception:
-            LOGGER.error("Agent GitHub Guard configuration invalid")
-            _init_failed = True
+            LOGGER.error("Agent GitHub Guard initialization failed")
             return None
         return _wsgi_app
 

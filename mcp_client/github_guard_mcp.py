@@ -26,9 +26,12 @@ GRANT_ID_PATTERN = r"^[A-Za-z0-9_-]{16,64}$"
 GUID_RE = re.compile(r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
 
 REVIEW_GUIDANCE = (
-    "Display user_code, verification_uri, and expires_at to the user. On a separate trusted device, "
-    "the user reviews the exact repository, scope, duration, and reason and confirms with a passkey. "
-    "Never sign in or approve on the user's behalf."
+    "Display user_code, verification_uri, and expires_at to the user. Never claim that a push "
+    "notification was delivered. On a separate trusted device, the user can either open an optional "
+    "Approval Kit notification and visually compare the displayed user_code with the code shown here, "
+    "or enter user_code manually at the bookmarked verification_uri. They must check the exact "
+    "repository, scope, duration, and reason before confirming with a passkey. Never sign in or "
+    "approve on the user's behalf."
 )
 
 
@@ -84,17 +87,34 @@ class _ManagedIdentityTokenCache:
 class GuardHttpClient:
     """HTTP client calling Agent GitHub Guard agent endpoints."""
 
-    def __init__(self, base_url: str, *, token_provider, opener=None, timeout: int = 30):
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        token_provider=None,
+        egress_proxy: bool = False,
+        opener=None,
+        timeout: int = 30,
+    ):
         cleaned = base_url.rstrip("/")
         parts = urlsplit(cleaned)
         if parts.username is not None or not parts.hostname or parts.query or parts.fragment:
             raise ValueError("Invalid GITHUB_GUARD_URL")
-        if parts.scheme != "https" and not (
-            parts.scheme == "http" and parts.hostname in {"127.0.0.1", "localhost", "::1"}
-        ):
-            raise ValueError("GITHUB_GUARD_URL must use HTTPS (or loopback HTTP for local development)")
+        if egress_proxy:
+            if parts.scheme != "https":
+                raise ValueError("HTTPS GITHUB_GUARD_URL is required in egress_proxy auth mode")
+            if token_provider is not None:
+                raise ValueError("Cannot combine egress_proxy mode with a local token_provider")
+        else:
+            if parts.scheme != "https" and not (
+                parts.scheme == "http" and parts.hostname in {"127.0.0.1", "localhost", "::1"}
+            ):
+                raise ValueError("GITHUB_GUARD_URL must use HTTPS (or loopback HTTP for local development)")
+            if not callable(token_provider):
+                raise ValueError("A callable token_provider is required unless egress_proxy=True")
         self._base_url = cleaned
         self._token_provider = token_provider
+        self._egress_proxy = bool(egress_proxy)
         self._opener = opener or _open_outbound
         self._timeout = timeout
 
@@ -105,36 +125,45 @@ class GuardHttpClient:
         if not base_url:
             raise ValueError("Missing GITHUB_GUARD_URL")
 
+        auth_mode = env.get("GITHUB_GUARD_AUTH_MODE", "").strip().lower()
+        if auth_mode == "egress_proxy":
+            return cls(base_url, egress_proxy=True)
+        if auth_mode not in {"", "token", "managed_identity"}:
+            raise ValueError(
+                "Invalid GITHUB_GUARD_AUTH_MODE; expected 'egress_proxy', 'token', or 'managed_identity'"
+            )
+
         token_file = env.get("GITHUB_GUARD_AGENT_TOKEN_FILE", "").strip()
         token_raw = env.get("GITHUB_GUARD_AGENT_TOKEN", "").strip()
         resource = env.get("GITHUB_GUARD_RESOURCE", "").strip()
 
-        if token_file:
+        if auth_mode != "managed_identity" and token_file:
             path = Path(token_file)
             if not path.is_absolute() or path.is_symlink():
                 raise ValueError("GITHUB_GUARD_AGENT_TOKEN_FILE must be an absolute non-symlink path")
             token = path.read_text(encoding="ascii").strip()
             token_provider = lambda: token
-        elif token_raw:
+        elif auth_mode != "managed_identity" and token_raw:
             token_provider = lambda: token_raw
-        elif resource:
+        elif auth_mode != "token" and resource:
             if not base_url.startswith("https://"):
                 raise ValueError("HTTPS GITHUB_GUARD_URL is required with Managed Identity")
             token_provider = _ManagedIdentityTokenCache(resource, env.get("AZURE_CLIENT_ID", "").strip() or None)
         else:
             raise ValueError(
-                "Configure GITHUB_GUARD_AGENT_TOKEN_FILE, GITHUB_GUARD_AGENT_TOKEN, or GITHUB_GUARD_RESOURCE"
+                "Configure GITHUB_GUARD_AUTH_MODE=egress_proxy, GITHUB_GUARD_AGENT_TOKEN_FILE, "
+                "GITHUB_GUARD_AGENT_TOKEN, or GITHUB_GUARD_RESOURCE"
             )
 
         return cls(base_url, token_provider=token_provider)
 
     def _call(self, method: str, path: str, payload: dict | None = None) -> dict:
         try:
-            token = self._token_provider()
             headers = {
-                "Authorization": "Bearer " + token,
                 "Accept": "application/json",
             }
+            if not self._egress_proxy and self._token_provider is not None:
+                headers["Authorization"] = "Bearer " + self._token_provider()
             data = None
             if payload is not None:
                 headers["Content-Type"] = "application/json"

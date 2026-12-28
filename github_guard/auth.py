@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import jwt
 
 GUID_RE = re.compile(r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
+AUDIENCE_RE = re.compile(r"^(?:api://)?([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$")
 ROLE_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 LOCAL_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 CALLER_CLASSES = frozenset({"agent", "egress", "enrollment"})
@@ -71,11 +72,15 @@ class EntraAuthenticator:
     ):
         if not isinstance(tenant_id, str) or not GUID_RE.fullmatch(tenant_id):
             raise ValueError("Invalid ENTRA_TENANT_ID")
-        if not isinstance(audience, str) or not audience.strip() or len(audience.strip()) > 256:
+        if not isinstance(audience, str):
             raise ValueError("Invalid ENTRA_AUDIENCE")
+        aud_match = AUDIENCE_RE.fullmatch(audience.strip())
+        if not aud_match:
+            raise ValueError("Invalid ENTRA_AUDIENCE; expected '<guid>' or 'api://<guid>'")
 
         self.tenant_id = tenant_id.lower()
-        self.audience = audience.strip()
+        # Entra ID v2.0 tokens carry the application's client ID GUID in 'aud' without the 'api://' prefix.
+        self.audience = aud_match.group(1).lower()
         self.issuer = f"https://login.microsoftonline.com/{self.tenant_id}/v2.0"
 
         self.agent_object_ids = _validate_oid_set(agent_object_ids, "ENTRA_AGENT_OBJECT_IDS")

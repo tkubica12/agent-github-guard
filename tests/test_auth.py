@@ -90,6 +90,34 @@ class EntraAuthTests(unittest.TestCase):
                 self.auth.authenticate("Bearer " + tok, "agent")
             self.assertEqual(ctx.exception.status_code, 403)
 
+    def test_entra_audience_normalization_accepts_guid_and_api_uri_and_rejects_invalid(self):
+        bare_guid = ENTRA_AUDIENCE.removeprefix("api://")
+        agent_jwt = self.issuer.token(oid=AGENT_OID, roles=["GitHubGuard.Agent"])
+
+        for configured_aud in (bare_guid, bare_guid.upper(), f"api://{bare_guid}", f"api://{bare_guid.upper()}"):
+            auth = EntraAuthenticator(
+                tenant_id=TENANT_ID,
+                audience=configured_aud,
+                agent_object_ids=[AGENT_OID],
+                egress_object_ids=[EGRESS_OID],
+                enrollment_object_ids=[ENROLLMENT_OID],
+                jwks_client=self.issuer,
+            )
+            self.assertEqual(auth.audience, bare_guid.lower())
+            caller = auth.authenticate("Bearer " + agent_jwt, "agent")
+            self.assertEqual(caller.subject, AGENT_OID)
+
+        for bad_aud in ("", "not-a-guid", "https://example.org", "api://not-a-guid", f"api://{bare_guid}/extra"):
+            with self.assertRaises(ValueError):
+                EntraAuthenticator(
+                    tenant_id=TENANT_ID,
+                    audience=bad_aud,
+                    agent_object_ids=[AGENT_OID],
+                    egress_object_ids=[EGRESS_OID],
+                    enrollment_object_ids=[ENROLLMENT_OID],
+                    jwks_client=self.issuer,
+                )
+
     def test_startup_rejects_overlapping_enrollment_identity_or_role(self):
         with self.assertRaises(ValueError):
             EntraAuthenticator(

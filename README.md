@@ -72,7 +72,13 @@ Install `requirements-mcp.txt` inside the sandbox and run:
 python -m mcp_client.github_guard_mcp
 ```
 
-Configure `GITHUB_GUARD_URL` and agent-only authentication (`GITHUB_GUARD_RESOURCE` for Managed Identity, or `GITHUB_GUARD_AGENT_TOKEN_FILE` / `GITHUB_GUARD_AGENT_TOKEN` for local deployments). Exposed stdio tools:
+Configure `GITHUB_GUARD_URL` and agent-only authentication:
+
+- **ACA Sandbox Egress Proxy (recommended inside ACA Sandboxes):** set `GITHUB_GUARD_AUTH_MODE=egress_proxy` with an `https://` `GITHUB_GUARD_URL`. The client omits `Authorization` locally and the ACA Egress Proxy injects the sandbox's Managed Identity Bearer token outside the microVM (`Transform` rule on `/api/*`).
+- **Direct Managed Identity:** set `GITHUB_GUARD_RESOURCE` (with an `https://` `GITHUB_GUARD_URL` and optional `AZURE_CLIENT_ID`).
+- **Local / Docker bearer token:** set `GITHUB_GUARD_AGENT_TOKEN_FILE` or `GITHUB_GUARD_AGENT_TOKEN`.
+
+Exposed stdio tools:
 
 - `github_policy`
 - `github_request_write_access`
