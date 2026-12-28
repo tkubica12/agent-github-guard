@@ -1,0 +1,35 @@
+services:
+  github-guard:
+    build: ..
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      GITHUB_GUARD_MODE: local
+      GITHUB_GUARD_BIND: 0.0.0.0
+      GITHUB_GUARD_PORT: "8080"
+      GUARD_STORE_DB: /data/github-guard.db
+      GITHUB_ALLOWED_OWNER: example-owner
+      GITHUB_APP_ID: "123456"
+      GITHUB_INSTALLATION_ID: "789012"
+      GITHUB_APP_PRIVATE_KEY_FILE: /run/secrets/github_app_key.pem
+      GITHUB_MAX_GRANT_HOURS: "24"
+      GITHUB_ENABLE_COPILOT_MCP_READONLY: "false"
+      APPROVAL_ORIGIN: https://approvals.example.org
+      APPROVAL_BASE_URL: http://approval-kit:8080
+      APPROVAL_AUDIENCE: github-guard
+      APPROVAL_APP_ID: github-guard
+      APPROVAL_OWNER: owner
+      APPROVAL_GOOGLE_CLIENT_ID: example-client-id.apps.googleusercontent.com
+      APPROVAL_OWNER_EMAIL: owner@example.org
+      APPROVAL_API_TOKEN_FILE: /run/secrets/approval_api_token
+      GITHUB_GUARD_AGENT_TOKEN_FILE: /run/secrets/guard_agent_token
+      GITHUB_GUARD_EGRESS_TOKEN_FILE: /run/secrets/guard_egress_token
+      GITHUB_GUARD_ENROLLMENT_TOKEN_FILE: /run/secrets/guard_enrollment_token
+      GITHUB_GUARD_ENROLLMENT_LOOPBACK_ONLY: "false"
+    volumes:
+      - guard-data:/data
+      - ./secrets:/run/secrets:ro
+
+volumes:
+  guard-data:

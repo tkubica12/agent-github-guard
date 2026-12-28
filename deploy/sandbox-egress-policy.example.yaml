@@ -1,0 +1,41 @@
+defaultAction: Deny
+trafficInspection: Full
+rules:
+  - name: github-git-and-web
+    match:
+      host: "github.com"
+      scheme: https
+    hookRef:
+      endpoint: "https://github-guard.example.org/api/egress/github"
+      failBehavior: Deny
+      authHeaders:
+        - operation: Set
+          name: Authorization
+          valueRef:
+            managedIdentityRef:
+              resource: "api://00000000-0000-0000-0000-000000000005"
+              type: SystemAssigned
+              format: "Bearer {value}"
+
+  - name: github-api
+    match:
+      host: "api.github.com"
+      scheme: https
+    hookRef:
+      endpoint: "https://github-guard.example.org/api/egress/github"
+      failBehavior: Deny
+      authHeaders:
+        - operation: Set
+          name: Authorization
+          valueRef:
+            managedIdentityRef:
+              resource: "api://00000000-0000-0000-0000-000000000005"
+              type: SystemAssigned
+              format: "Bearer {value}"
+
+  - name: github-guard-control-plane
+    match:
+      host: "github-guard.example.org"
+      scheme: https
+    action:
+      type: Allow

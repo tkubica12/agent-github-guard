@@ -1,0 +1,65 @@
+{
+  "users": {
+    "owner": {
+      "email": "owner@example.org"
+    }
+  },
+  "apps": {
+    "github-guard": {
+      "audience": "github-guard",
+      "entra": {
+        "tenant_id": "00000000-0000-0000-0000-000000000001",
+        "audience": "00000000-0000-0000-0000-000000000002",
+        "client_id": "00000000-0000-0000-0000-000000000003",
+        "object_id": "00000000-0000-0000-0000-000000000004"
+      },
+      "enrollment_url": "https://github-guard.example.org/api/owner_enrollment",
+      "enrollment_resource": "api://00000000-0000-0000-0000-000000000005",
+      "resources": [
+        {
+          "type": "github_owner",
+          "id": "example-owner",
+          "owner": "owner",
+          "operations": {
+            "repo_write": {
+              "purpose": "github_write",
+              "title": {
+                "en": "Temporary GitHub repository write access",
+                "cs": "Dočasný zápis do GitHub repozitáře"
+              },
+              "fields": {
+                "owner": "str",
+                "repo": "str",
+                "scope": "str",
+                "duration_hours": "int",
+                "reason": "str"
+              },
+              "labels": {
+                "owner": {
+                  "en": "GitHub owner",
+                  "cs": "Vlastník na GitHubu"
+                },
+                "repo": {
+                  "en": "Repository",
+                  "cs": "Repozitář"
+                },
+                "scope": {
+                  "en": "Write scope",
+                  "cs": "Rozsah zápisu"
+                },
+                "duration_hours": {
+                  "en": "Duration (hours)",
+                  "cs": "Doba platnosti (hodiny)"
+                },
+                "reason": {
+                  "en": "Reason",
+                  "cs": "Důvod"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

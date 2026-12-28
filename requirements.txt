@@ -1,0 +1,2 @@
+-r requirements-sdk.txt
+azure-functions==1.26.0
