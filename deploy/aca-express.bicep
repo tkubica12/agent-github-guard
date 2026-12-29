@@ -17,7 +17,7 @@ param containerImage string = 'ghcr.io/tkubica12/agent-github-guard:latest'
 @description('Private Blob container name used for atomic ETag-CAS trust and write-lease state.')
 param stateContainerName string = 'guard-state'
 
-@description('Key Vault secret name storing the base64-encoded GitHub App PEM private key.')
+@description('Key Vault secret name storing the GitHub App PEM private key (raw PEM or base64-encoded PEM).')
 param githubAppPrivateKeySecretName string = 'github-app-private-key'
 
 @secure()
@@ -117,7 +117,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2024-01-01' = {
   }
   properties: {
     accessTier: 'Hot'
-    publicNetworkAccess: 'SecuredByPerimeter'
+    publicNetworkAccess: 'Disabled'
     allowBlobPublicAccess: false
     allowSharedKeyAccess: false
     defaultToOAuthAuthentication: true
@@ -166,7 +166,7 @@ resource keyVault 'Microsoft.KeyVault/vaults@2024-11-01' = {
     enableRbacAuthorization: true
     enableSoftDelete: true
     softDeleteRetentionInDays: 90
-    publicNetworkAccess: 'SecuredByPerimeter'
+    publicNetworkAccess: 'Disabled'
     networkAcls: {
       defaultAction: 'Deny'
       bypass: 'None'
@@ -279,13 +279,6 @@ resource containerApp 'Microsoft.App/containerApps@2026-03-02-preview' = {
         transport: 'http'
         allowInsecure: false
       }
-      secrets: [
-        {
-          name: 'github-app-private-key'
-          keyVaultUrl: '${keyVault.properties.vaultUri}secrets/${githubAppPrivateKeySecretName}'
-          identity: appIdentity.id
-        }
-      ]
     }
     template: {
       containers: [
@@ -330,8 +323,12 @@ resource containerApp 'Microsoft.App/containerApps@2026-03-02-preview' = {
               value: string(githubInstallationId)
             }
             {
-              name: 'GITHUB_APP_PRIVATE_KEY_BASE64'
-              secretRef: 'github-app-private-key'
+              name: 'GITHUB_APP_PRIVATE_KEY_VAULT_URL'
+              value: keyVault.properties.vaultUri
+            }
+            {
+              name: 'GITHUB_APP_PRIVATE_KEY_SECRET_NAME'
+              value: githubAppPrivateKeySecretName
             }
             {
               name: 'GITHUB_MAX_GRANT_HOURS'

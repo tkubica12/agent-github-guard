@@ -42,7 +42,7 @@ docker pull ghcr.io/tkubica12/agent-github-guard:latest
 Stateless deployment with no VNet, no Private Endpoints, no Secret volumes, and no Front Door using [deploy/aca-express.bicep](deploy/aca-express.bicep):
 
 - `Microsoft.App/managedEnvironments@2026-03-02-preview` (`environmentMode: 'Express'`) and `Microsoft.App/containerApps@2026-03-02-preview` (`0–4` replicas, `concurrentRequests: 30`, `0.5` vCPU / `1Gi`, readiness probe on `/api/healthz`).
-- User-Assigned Managed Identity (`AZURE_CLIENT_ID`) granted `Storage Blob Data Contributor` on a private Blob container (`GUARD_STORE_BLOB_URL`, no shared keys) and `Key Vault Secrets User` on Key Vault (`GITHUB_APP_PRIVATE_KEY_BASE64` via ACA `secretRef`), both isolated behind an Enforced Network Security Perimeter.
+- User-Assigned Managed Identity (`AZURE_CLIENT_ID`) granted `Storage Blob Data Contributor` on a private Blob container (`GUARD_STORE_BLOB_URL`, no shared keys) and `Key Vault Secrets User` on Key Vault (`GITHUB_APP_PRIVATE_KEY_VAULT_URL` + `GITHUB_APP_PRIVATE_KEY_SECRET_NAME` fetched over data plane via UAMI), both with `publicNetworkAccess: 'Disabled'` behind an Enforced Network Security Perimeter.
 - Entra ID App Registration (`ENTRA_AUDIENCE`) with three distinct App Roles (`GitHubGuard.Agent`, `GitHubGuard.EgressHook`, `GitHubGuard.OwnerEnrollment`) and disjoint principal object IDs (`ENTRA_ENROLLMENT_OBJECT_IDS` must not overlap agent or egress object IDs).
 - Service registration in Agent Approval Kit using [deploy/approval-kit-registry.example.json](deploy/approval-kit-registry.example.json) and ACA Sandbox egress rules using [deploy/sandbox-egress-policy.example.yaml](deploy/sandbox-egress-policy.example.yaml).
 
@@ -51,9 +51,9 @@ Required Azure environment variables:
 - `GITHUB_GUARD_MODE=azure`
 - `GITHUB_ALLOWED_OWNER`, `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`
 - GitHub App PEM private key via one of:
-  - `GITHUB_APP_PRIVATE_KEY_BASE64` (recommended for ACA `secretRef` / Key Vault)
+  - `GITHUB_APP_PRIVATE_KEY_VAULT_URL` + `GITHUB_APP_PRIVATE_KEY_SECRET_NAME` (recommended behind Enforced NSP: direct Key Vault data-plane lookup via Managed Identity; accepts raw PEM or base64-encoded PEM)
+  - `GITHUB_APP_PRIVATE_KEY_BASE64` (base64-encoded PEM, e.g. via ACA `secretRef`)
   - `GITHUB_APP_PRIVATE_KEY` (inline PEM or `\n`-escaped PEM)
-  - `GITHUB_APP_PRIVATE_KEY_VAULT_URL` + `GITHUB_APP_PRIVATE_KEY_SECRET_NAME` (direct Key Vault API via Managed Identity)
 - `GUARD_STORE_BLOB_URL`
 - `APPROVAL_ORIGIN`, `APPROVAL_AUDIENCE`, `APPROVAL_APP_ID`, `APPROVAL_OWNER`, `APPROVAL_GOOGLE_CLIENT_ID`, `APPROVAL_OWNER_EMAIL`, `APPROVAL_API_RESOURCE`
 - `ENTRA_TENANT_ID`, `ENTRA_AUDIENCE`, `ENTRA_AGENT_OBJECT_IDS`, `ENTRA_EGRESS_OBJECT_IDS`, `ENTRA_ENROLLMENT_OBJECT_IDS`
