@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-package:
+    name: Unit tests & Flex Consumption ZIP
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --no-cache-dir --disable-pip-version-check \
+            -r requirements.txt -r requirements-local.txt -r requirements-mcp.txt
+
+      - name: Run offline unit tests
+        run: python -m unittest discover -v
+
+      - name: Build and verify deterministic Flex Consumption ZIP
+        run: |
+          python deploy/package.py \
+            --output dist/agent-github-guard-flex.zip \
+            --checksums dist/SHA256SUMS.txt
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          python deploy/package.py \
+            --output dist/agent-github-guard-flex-check.zip
+          cmp dist/agent-github-guard-flex.zip dist/agent-github-guard-flex-check.zip
+
+  docker:
+    name: Docker build & smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build container image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          push: false
+          tags: agent-github-guard:ci
+
+      - name: Smoke test container image
+        run: |
+          uid="$(docker run --rm --entrypoint id agent-github-guard:ci -u)"
+          gid="$(docker run --rm --entrypoint id agent-github-guard:ci -g)"
+          test "$uid" = "10001"
+          test "$gid" = "10001"
+          docker run --rm --entrypoint python agent-github-guard:ci -c "
+          import os
+          import approval_kit
+          import github_guard
+          import github_guard.app
+          import github_guard.service
+          import local_server
+          assert os.getuid() == 10001, f'expected uid 10001, got {os.getuid()}'
+          assert os.getgid() == 10001, f'expected gid 10001, got {os.getgid()}'
+          assert not os.path.exists('/app/tests')
+          assert not os.path.exists('/app/mcp_client')
+          assert not os.path.exists('/app/function_app.py')
+          print('Container smoke test passed (uid=10001, gid=10001)')
+          "

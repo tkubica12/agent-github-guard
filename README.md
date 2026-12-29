@@ -33,7 +33,7 @@ The sandbox never receives GitHub tokens, SSH keys, or login credentials. Instea
 
 ### Primary: Azure Functions Flex Consumption
 
-1. Install dependencies from `requirements.txt` (`function_app.py`, `host.json`, `approval_kit/`, `github_guard/`, `LICENSE`).
+1. Deploy the pre-built Linux x86_64 Python 3.12 Flex Consumption ZIP (`agent-github-guard-<tag>-flex.zip`) from [GitHub Releases](https://github.com/tkubica12/agent-github-guard/releases) and verify it against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt`), or build it locally with `python deploy/package.py`.
 2. Assign a Managed Identity to the Function App with:
    - `Storage Blob Data Contributor` on a private Azure Blob container (`GUARD_STORE_BLOB_URL`, no shared keys).
    - `Key Vault Secrets User` if loading the GitHub App private key via Key Vault references or `GITHUB_APP_PRIVATE_KEY_VAULT_URL` + `GITHUB_APP_PRIVATE_KEY_SECRET_NAME`.
@@ -61,6 +61,10 @@ Optional settings:
 ### Portable Alternative: Docker + SQLite
 
 Runs the same WSGI application with Waitress and a local SQLite database (`BEGIN IMMEDIATE` transactions) on a persistent volume, with no Azure dependency. See [Dockerfile](Dockerfile) and [deploy/docker-compose.example.yml](deploy/docker-compose.example.yml).
+
+```bash
+docker pull ghcr.io/tkubica12/agent-github-guard:latest
+```
 
 Local mode uses three distinct 32–128 character URL-safe ASCII bearer tokens (`GITHUB_GUARD_AGENT_TOKEN[_FILE]`, `GITHUB_GUARD_EGRESS_TOKEN[_FILE]`, `GITHUB_GUARD_ENROLLMENT_TOKEN[_FILE]`), plus a separate `APPROVAL_API_TOKEN[_FILE]` and `GUARD_STORE_DB`.
 
