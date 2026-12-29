@@ -19,7 +19,7 @@ The sandbox never receives GitHub tokens, SSH keys, or login credentials. Instea
 | `POST /api/write-grants/request` | Agent | Validates `repo`, `duration_hours` (`1..GITHUB_MAX_GRANT_HOURS`), `scope` (`contents_write` or `contents_and_pr_write`), and `reason`; calls `approval_kit.Client.prepare` (`operation="repo_write"`, `purpose="github_write"`). |
 | `POST /api/write-grants/claim` | Agent | Calls `approval_kit.Client.claim`; independently verifies the WebAuthn signature, consumes the request once, and atomically persists the single-repo write lease. |
 | `POST /api/write-grants/revoke` | Agent | Atomically revokes an active lease by `repo`, `grant_id`, or `{"all": true}` and immediately evicts cached write tokens. |
-| `GET /api/healthz` | Any | Liveness check (`{"status": "ok"}`). |
+| `GET /healthz`, `GET /api/healthz` | Any (unauthenticated) | Liveness and readiness probe (`{"status": "ok"}`). |
 
 ### ACA Egress Webhook Notes
 
@@ -31,42 +31,52 @@ The sandbox never receives GitHub tokens, SSH keys, or login credentials. Instea
 
 ## Deployment
 
-### Primary: Azure Functions Flex Consumption
-
-1. Deploy the pre-built Linux x86_64 Python 3.12 Flex Consumption ZIP (`agent-github-guard-<tag>-flex.zip`) from [GitHub Releases](https://github.com/tkubica12/agent-github-guard/releases) and verify it against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt`), or build it locally with `python deploy/package.py`.
-2. Assign a Managed Identity to the Function App with:
-   - `Storage Blob Data Contributor` on a private Azure Blob container (`GUARD_STORE_BLOB_URL`, no shared keys).
-   - `Key Vault Secrets User` if loading the GitHub App private key via Key Vault references or `GITHUB_APP_PRIVATE_KEY_VAULT_URL` + `GITHUB_APP_PRIVATE_KEY_SECRET_NAME`.
-   - Permission to acquire Entra ID tokens for `APPROVAL_API_RESOURCE` (Agent Approval Kit).
-3. Configure Entra ID App Registration (`ENTRA_AUDIENCE`) with three distinct App Roles (`GitHubGuard.Agent`, `GitHubGuard.EgressHook`, `GitHubGuard.OwnerEnrollment`) and assign disjoint principal object IDs (`ENTRA_ENROLLMENT_OBJECT_IDS` must not overlap agent or egress object IDs).
-4. Register the service in Agent Approval Kit using [deploy/approval-kit-registry.example.json](deploy/approval-kit-registry.example.json) and configure ACA Sandbox egress rules using [deploy/sandbox-egress-policy.example.yaml](deploy/sandbox-egress-policy.example.yaml).
-
-Required Azure environment variables:
-
-- `GITHUB_ALLOWED_OWNER`, `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`
-- `GITHUB_APP_PRIVATE_KEY` (Key Vault reference or inline PEM) or `GITHUB_APP_PRIVATE_KEY_VAULT_URL` + `GITHUB_APP_PRIVATE_KEY_SECRET_NAME`
-- `GUARD_STORE_BLOB_URL`
-- `APPROVAL_ORIGIN`, `APPROVAL_AUDIENCE`, `APPROVAL_APP_ID`, `APPROVAL_OWNER`, `APPROVAL_GOOGLE_CLIENT_ID`, `APPROVAL_OWNER_EMAIL`, `APPROVAL_API_RESOURCE`
-- `ENTRA_TENANT_ID`, `ENTRA_AUDIENCE`, `ENTRA_AGENT_OBJECT_IDS`, `ENTRA_EGRESS_OBJECT_IDS`, `ENTRA_ENROLLMENT_OBJECT_IDS`
-
-Optional settings:
-
-- `GITHUB_MAX_GRANT_HOURS` (`1..24`, default `24`)
-- `GITHUB_READ_PERMISSIONS` (comma-separated subset of `contents,metadata,issues,pull_requests,actions`; `contents` and `metadata` required)
-- `GITHUB_ENABLE_COPILOT_MCP_READONLY` (`true`/`false`, default `false`)
-- `APPROVAL_RESOURCE_TYPE` (default `github_owner`), `APPROVAL_RESOURCE_ID` (default `GITHUB_ALLOWED_OWNER`)
-- `ENTRA_AGENT_ROLE`, `ENTRA_EGRESS_ROLE`, `ENTRA_ENROLLMENT_ROLE`
-- `AZURE_CLIENT_ID` (for user-assigned managed identity)
-
-### Portable Alternative: Docker + SQLite
-
-Runs the same WSGI application with Waitress and a local SQLite database (`BEGIN IMMEDIATE` transactions) on a persistent volume, with no Azure dependency. See [Dockerfile](Dockerfile) and [deploy/docker-compose.example.yml](deploy/docker-compose.example.yml).
+A single non-root (`uid=10001`) GHCR container image runs the unified Waitress WSGI server (`local_server.py`, 8 threads, `GITHUB_GUARD_PORT` / `PORT` defaulting to `8080`, `GITHUB_GUARD_BIND` defaulting to `0.0.0.0` in the container and `127.0.0.1` locally) in both `azure` and `local` modes:
 
 ```bash
 docker pull ghcr.io/tkubica12/agent-github-guard:latest
 ```
 
-Local mode uses three distinct 32–128 character URL-safe ASCII bearer tokens (`GITHUB_GUARD_AGENT_TOKEN[_FILE]`, `GITHUB_GUARD_EGRESS_TOKEN[_FILE]`, `GITHUB_GUARD_ENROLLMENT_TOKEN[_FILE]`), plus a separate `APPROVAL_API_TOKEN[_FILE]` and `GUARD_STORE_DB`.
+### Azure Container Apps Express (`GITHUB_GUARD_MODE=azure`)
+
+Stateless deployment with no VNet, no Private Endpoints, no Secret volumes, and no Front Door using [deploy/aca-express.bicep](deploy/aca-express.bicep):
+
+- `Microsoft.App/managedEnvironments@2026-03-02-preview` (`environmentMode: 'Express'`) and `Microsoft.App/containerApps@2026-03-02-preview` (`0–4` replicas, `concurrentRequests: 30`, `0.5` vCPU / `1Gi`, readiness probe on `/api/healthz`).
+- User-Assigned Managed Identity (`AZURE_CLIENT_ID`) granted `Storage Blob Data Contributor` on a private Blob container (`GUARD_STORE_BLOB_URL`, no shared keys) and `Key Vault Secrets User` on Key Vault (`GITHUB_APP_PRIVATE_KEY_BASE64` via ACA `secretRef`), both isolated behind an Enforced Network Security Perimeter.
+- Entra ID App Registration (`ENTRA_AUDIENCE`) with three distinct App Roles (`GitHubGuard.Agent`, `GitHubGuard.EgressHook`, `GitHubGuard.OwnerEnrollment`) and disjoint principal object IDs (`ENTRA_ENROLLMENT_OBJECT_IDS` must not overlap agent or egress object IDs).
+- Service registration in Agent Approval Kit using [deploy/approval-kit-registry.example.json](deploy/approval-kit-registry.example.json) and ACA Sandbox egress rules using [deploy/sandbox-egress-policy.example.yaml](deploy/sandbox-egress-policy.example.yaml).
+
+Required Azure environment variables:
+
+- `GITHUB_GUARD_MODE=azure`
+- `GITHUB_ALLOWED_OWNER`, `GITHUB_APP_ID`, `GITHUB_INSTALLATION_ID`
+- GitHub App PEM private key via one of:
+  - `GITHUB_APP_PRIVATE_KEY_BASE64` (recommended for ACA `secretRef` / Key Vault)
+  - `GITHUB_APP_PRIVATE_KEY` (inline PEM or `\n`-escaped PEM)
+  - `GITHUB_APP_PRIVATE_KEY_VAULT_URL` + `GITHUB_APP_PRIVATE_KEY_SECRET_NAME` (direct Key Vault API via Managed Identity)
+- `GUARD_STORE_BLOB_URL`
+- `APPROVAL_ORIGIN`, `APPROVAL_AUDIENCE`, `APPROVAL_APP_ID`, `APPROVAL_OWNER`, `APPROVAL_GOOGLE_CLIENT_ID`, `APPROVAL_OWNER_EMAIL`, `APPROVAL_API_RESOURCE`
+- `ENTRA_TENANT_ID`, `ENTRA_AUDIENCE`, `ENTRA_AGENT_OBJECT_IDS`, `ENTRA_EGRESS_OBJECT_IDS`, `ENTRA_ENROLLMENT_OBJECT_IDS`
+
+Optional Azure settings:
+
+- `AZURE_CLIENT_ID` (for User-Assigned Managed Identity)
+- `GITHUB_GUARD_BIND`, `GITHUB_GUARD_PORT` / `PORT` (default `8080`)
+- `GITHUB_MAX_GRANT_HOURS` (`1..24`, default `24`)
+- `GITHUB_READ_PERMISSIONS` (comma-separated subset of `contents,metadata,issues,pull_requests,actions`; `contents` and `metadata` required)
+- `GITHUB_ENABLE_COPILOT_MCP_READONLY` (`true`/`false`, default `false`)
+- `APPROVAL_RESOURCE_TYPE` (default `github_owner`), `APPROVAL_RESOURCE_ID` (default `GITHUB_ALLOWED_OWNER`)
+- `ENTRA_AGENT_ROLE`, `ENTRA_EGRESS_ROLE`, `ENTRA_ENROLLMENT_ROLE`
+
+### Local / Docker (`GITHUB_GUARD_MODE=local`)
+
+Runs the same container image with Waitress and a local SQLite database (`BEGIN IMMEDIATE` transactions) on a persistent volume, with no Azure dependency. See [Dockerfile](Dockerfile) and [deploy/docker-compose.example.yml](deploy/docker-compose.example.yml).
+
+Local mode uses `GITHUB_GUARD_MODE=local`, `GUARD_STORE_DB`, `GITHUB_APP_PRIVATE_KEY[_FILE]` or `GITHUB_APP_PRIVATE_KEY_BASE64[_FILE]`, three distinct 32–128 character URL-safe ASCII bearer tokens (`GITHUB_GUARD_AGENT_TOKEN[_FILE]`, `GITHUB_GUARD_EGRESS_TOKEN[_FILE]`, `GITHUB_GUARD_ENROLLMENT_TOKEN[_FILE]`), and a separate `APPROVAL_API_TOKEN[_FILE]`.
+
+### Azure Functions Flex Consumption
+
+Pre-built Linux x86_64 Python 3.12 Flex Consumption ZIP packages (`agent-github-guard-<tag>-flex.zip` + `SHA256SUMS.txt`) are published on [GitHub Releases](https://github.com/tkubica12/agent-github-guard/releases) and can be built locally with `python deploy/package.py`. Uses the same Azure environment variables above.
 
 ## Sandbox MCP Client
 

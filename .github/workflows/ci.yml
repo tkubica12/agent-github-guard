@@ -69,10 +69,12 @@ jobs:
 
       - name: Smoke test container image
         run: |
+          set -euo pipefail
           uid="$(docker run --rm --entrypoint id agent-github-guard:ci -u)"
           gid="$(docker run --rm --entrypoint id agent-github-guard:ci -g)"
           test "$uid" = "10001"
           test "$gid" = "10001"
+
           docker run --rm --entrypoint python agent-github-guard:ci -c "
           import os
           import approval_kit
@@ -82,8 +84,100 @@ jobs:
           import local_server
           assert os.getuid() == 10001, f'expected uid 10001, got {os.getuid()}'
           assert os.getgid() == 10001, f'expected gid 10001, got {os.getgid()}'
+          assert os.getenv('GITHUB_GUARD_MODE') is None
+          assert os.getenv('GUARD_STORE_DB') is None
+          assert os.getenv('GITHUB_GUARD_BIND') == '0.0.0.0'
           assert not os.path.exists('/app/tests')
           assert not os.path.exists('/app/mcp_client')
           assert not os.path.exists('/app/function_app.py')
-          print('Container smoke test passed (uid=10001, gid=10001)')
+          print('Container static smoke test passed (uid=10001, gid=10001)')
           "
+
+          TEST_PEM_B64="$(docker run --rm --entrypoint python agent-github-guard:ci -c "
+          import base64
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric import rsa
+          pem = rsa.generate_private_key(65537, 2048).private_bytes(
+              serialization.Encoding.PEM,
+              serialization.PrivateFormat.PKCS8,
+              serialization.NoEncryption(),
+          )
+          print(base64.b64encode(pem).decode('ascii'))
+          ")"
+
+          cleanup() {
+            docker rm -f guard-smoke-local guard-smoke-azure >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          # 1. Verify live container startup in local mode (SQLite + local bearer tokens).
+          AGENT_TOKEN="local_agent_token_0123456789abcdef0123456789"
+          docker run -d --name guard-smoke-local \
+            -p 127.0.0.1:18080:8080 \
+            -e GITHUB_GUARD_MODE=local \
+            -e GUARD_STORE_DB=/data/github-guard.db \
+            -e GITHUB_ALLOWED_OWNER=example-owner \
+            -e GITHUB_APP_ID=123456 \
+            -e GITHUB_INSTALLATION_ID=789012 \
+            -e GITHUB_APP_PRIVATE_KEY_BASE64="${TEST_PEM_B64}" \
+            -e APPROVAL_ORIGIN=https://approvals.example.org \
+            -e APPROVAL_AUDIENCE=github-guard \
+            -e APPROVAL_APP_ID=github-guard \
+            -e APPROVAL_OWNER=owner \
+            -e APPROVAL_GOOGLE_CLIENT_ID=test-client.apps.googleusercontent.com \
+            -e APPROVAL_OWNER_EMAIL=owner@example.org \
+            -e APPROVAL_API_TOKEN=local_approval_token_0123456789abcdef01234 \
+            -e GITHUB_GUARD_AGENT_TOKEN="${AGENT_TOKEN}" \
+            -e GITHUB_GUARD_EGRESS_TOKEN=local_egress_token_0123456789abcdef0123456 \
+            -e GITHUB_GUARD_ENROLLMENT_TOKEN=local_enroll_token_0123456789abcdef0123456 \
+            agent-github-guard:ci >/dev/null
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          test "$(curl -fsS http://127.0.0.1:18080/healthz)" = '{"status": "ok"}'
+          test "$(curl -fsS http://127.0.0.1:18080/api/healthz)" = '{"status": "ok"}'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/policy)" = "401"
+          curl -fsS -H "Authorization: Bearer ${AGENT_TOKEN}" http://127.0.0.1:18080/api/policy \
+            | grep -q '"allowed_owner": "example-owner"'
+          docker rm -f guard-smoke-local >/dev/null
+
+          # 2. Verify stateless live container startup in azure mode (read-only rootfs, no volumes, PORT override).
+          docker run -d --name guard-smoke-azure \
+            --read-only \
+            -p 127.0.0.1:18081:8081 \
+            -e GITHUB_GUARD_MODE=azure \
+            -e PORT=8081 \
+            -e AZURE_CLIENT_ID=00000000-0000-0000-0000-0000000000aa \
+            -e GUARD_STORE_BLOB_URL=https://examplestorageacct.blob.core.windows.net/guard-state \
+            -e GITHUB_ALLOWED_OWNER=example-owner \
+            -e GITHUB_APP_ID=123456 \
+            -e GITHUB_INSTALLATION_ID=789012 \
+            -e GITHUB_APP_PRIVATE_KEY_BASE64="${TEST_PEM_B64}" \
+            -e APPROVAL_ORIGIN=https://approvals.example.org \
+            -e APPROVAL_AUDIENCE=github-guard \
+            -e APPROVAL_APP_ID=github-guard \
+            -e APPROVAL_OWNER=owner \
+            -e APPROVAL_GOOGLE_CLIENT_ID=test-client.apps.googleusercontent.com \
+            -e APPROVAL_OWNER_EMAIL=owner@example.org \
+            -e APPROVAL_API_RESOURCE=api://00000000-0000-0000-0000-000000000009 \
+            -e ENTRA_TENANT_ID=00000000-0000-0000-0000-000000000001 \
+            -e ENTRA_AUDIENCE=api://00000000-0000-0000-0000-000000000005 \
+            -e ENTRA_AGENT_OBJECT_IDS=00000000-0000-0000-0000-000000000011 \
+            -e ENTRA_EGRESS_OBJECT_IDS=00000000-0000-0000-0000-000000000012 \
+            -e ENTRA_ENROLLMENT_OBJECT_IDS=00000000-0000-0000-0000-000000000013 \
+            agent-github-guard:ci >/dev/null
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18081/api/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          test "$(curl -fsS http://127.0.0.1:18081/healthz)" = '{"status": "ok"}'
+          test "$(curl -fsS http://127.0.0.1:18081/api/healthz)" = '{"status": "ok"}'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18081/api/policy)" = "401"
+          echo "Unified container smoke tests passed (local + stateless azure, uid=10001)"

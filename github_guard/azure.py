@@ -31,8 +31,17 @@ def clear_token_cache() -> None:
         _tokens.clear()
 
 
-def managed_identity_token(resource: str, *, client_id: str | None = None, timeout: int = 10) -> str:
-    effective_client_id = client_id if client_id is not None else os.getenv("AZURE_CLIENT_ID", "").strip()
+def managed_identity_token(
+    resource: str,
+    *,
+    client_id: str | None = None,
+    opener=None,
+    timeout: int = 10,
+) -> str:
+    raw_client_id = os.getenv("AZURE_CLIENT_ID", "") if client_id is None else client_id
+    if not isinstance(raw_client_id, str):
+        raise ValueError("Invalid AZURE_CLIENT_ID")
+    effective_client_id = raw_client_id.strip().lower()
     if effective_client_id and not GUID_RE.fullmatch(effective_client_id):
         raise ValueError("Invalid AZURE_CLIENT_ID")
     cache_key = (resource, effective_client_id)
@@ -44,10 +53,13 @@ def managed_identity_token(resource: str, *, client_id: str | None = None, timeo
     params = {"resource": resource, "api-version": "2019-08-01"}
     if effective_client_id:
         params["client_id"] = effective_client_id
-    endpoint = os.environ["IDENTITY_ENDPOINT"]
-    header = os.environ["IDENTITY_HEADER"]
+    endpoint = os.environ["IDENTITY_ENDPOINT"].strip()
+    header = os.environ["IDENTITY_HEADER"].strip()
+    if not endpoint or not header:
+        raise RuntimeError("Managed identity endpoint not configured")
     req = Request(f"{endpoint}?{urlencode(params)}", headers={"X-IDENTITY-HEADER": header})
-    with open_request(req, timeout=timeout) as response:
+    do_open = opener or open_request
+    with do_open(req, timeout=timeout) as response:
         if response.status != 200:
             raise RuntimeError("Managed identity token request failed")
         data = json.loads(response.read(65536).decode("utf-8"))

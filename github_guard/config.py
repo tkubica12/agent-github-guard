@@ -1,5 +1,7 @@
-"""Fail-closed configuration loader for Azure Functions and local/Docker runtimes."""
+"""Fail-closed configuration loader for Azure Container Apps, Azure Functions, and local/Docker runtimes."""
 
+import base64
+import binascii
 import os
 import re
 from dataclasses import dataclass
@@ -79,6 +81,17 @@ def _normalize_pem(raw: str) -> str:
     return pem
 
 
+def _decode_base64_pem(raw: str) -> str:
+    compact = "".join(raw.split())
+    if not compact:
+        raise ValueError("Invalid GITHUB_APP_PRIVATE_KEY_BASE64")
+    try:
+        decoded = base64.b64decode(compact, validate=True).decode("utf-8")
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        raise ValueError("Invalid GITHUB_APP_PRIVATE_KEY_BASE64") from None
+    return _normalize_pem(decoded)
+
+
 @dataclass(frozen=True)
 class ApprovalConfig:
     origin: str
@@ -136,7 +149,7 @@ def load_config(env: Mapping[str, str] | None = None) -> GuardConfig:
     env = os.environ if env is None else env
     raw_mode = env.get("GITHUB_GUARD_MODE", "").strip().lower()
     if not raw_mode:
-        mode = "azure" if env.get("WEBSITE_HOSTNAME") else "local"
+        mode = "azure" if (env.get("WEBSITE_HOSTNAME") or env.get("CONTAINER_APP_NAME")) else "local"
     elif raw_mode in {"azure", "local"}:
         mode = raw_mode
     else:
@@ -168,16 +181,28 @@ def load_config(env: Mapping[str, str] | None = None) -> GuardConfig:
     ):
         raise ValueError("Invalid GITHUB_API_BASE_URL")
 
-    # Load GitHub App private key from inline env (incl. Key Vault ref), file, or direct Key Vault API.
+    # Load GitHub App private key from inline PEM / file, base64 env / file (e.g. ACA secretRef), or Key Vault API.
     pem_raw = _load_secret(env, "GITHUB_APP_PRIVATE_KEY", required=False)
-    if pem_raw is None and azure and env.get("GITHUB_APP_PRIVATE_KEY_VAULT_URL") and env.get("GITHUB_APP_PRIVATE_KEY_SECRET_NAME"):
-        pem_raw = key_vault_secret(
-            env["GITHUB_APP_PRIVATE_KEY_VAULT_URL"].strip(),
-            env["GITHUB_APP_PRIVATE_KEY_SECRET_NAME"].strip(),
-        )
-    if pem_raw is None:
-        raise ValueError("Missing GitHub App private key configuration")
-    github_private_key_pem = _normalize_pem(pem_raw)
+    if pem_raw is not None:
+        github_private_key_pem = _normalize_pem(pem_raw)
+    else:
+        pem_b64 = _load_secret(env, "GITHUB_APP_PRIVATE_KEY_BASE64", required=False)
+        if pem_b64 is not None:
+            github_private_key_pem = _decode_base64_pem(pem_b64)
+        elif azure and env.get("GITHUB_APP_PRIVATE_KEY_VAULT_URL") and env.get("GITHUB_APP_PRIVATE_KEY_SECRET_NAME"):
+            kv_raw = key_vault_secret(
+                env["GITHUB_APP_PRIVATE_KEY_VAULT_URL"].strip(),
+                env["GITHUB_APP_PRIVATE_KEY_SECRET_NAME"].strip(),
+            )
+            if "-----BEGIN " in kv_raw:
+                github_private_key_pem = _normalize_pem(kv_raw)
+            else:
+                try:
+                    github_private_key_pem = _decode_base64_pem(kv_raw)
+                except ValueError:
+                    raise ValueError("Invalid GitHub App PEM private key") from None
+        else:
+            raise ValueError("Missing GitHub App private key configuration")
 
     # Approval Kit consumer configuration.
     approval_origin = env.get("APPROVAL_ORIGIN", "").strip()
