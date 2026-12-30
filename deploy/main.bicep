@@ -11,7 +11,7 @@ param location string = resourceGroup().location
 @description('Short lowercase prefix used for naming the ACA Express environment, app, identity, and NSP.')
 param namePrefix string = 'github-guard'
 
-@description('Unified GHCR container image reference (for example ghcr.io/tkubica12/agent-github-guard:v0.2.0).')
+@description('Unified GHCR container image reference (for example ghcr.io/tkubica12/agent-github-guard:v0.3.0).')
 param containerImage string = 'ghcr.io/tkubica12/agent-github-guard:latest'
 
 @description('Private Blob container name used for atomic ETag-CAS trust and write-lease state.')

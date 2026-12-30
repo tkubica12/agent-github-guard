@@ -2,8 +2,8 @@
 FROM python:3.12-slim
 
 WORKDIR /app
-COPY requirements-sdk.txt requirements-local.txt ./
-RUN python -m pip install --no-cache-dir --disable-pip-version-check --only-binary=:all: -r requirements-local.txt \
+COPY requirements-sdk.txt requirements.txt ./
+RUN python -m pip install --no-cache-dir --disable-pip-version-check --only-binary=:all: -r requirements.txt \
     && mkdir -p /data \
     && chown 10001:10001 /data
 

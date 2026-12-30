@@ -1,2 +1,2 @@
 -r requirements-sdk.txt
-azure-functions==1.26.0
+waitress==3.0.2

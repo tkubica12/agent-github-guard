@@ -1,4 +1,4 @@
-"""Framework-independent WSGI application shared by Azure Functions and Docker/Waitress."""
+"""Framework-independent WSGI application served by Waitress."""
 
 import json
 from http import HTTPStatus

@@ -7,9 +7,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import azure.functions as func
-
-import function_app
 from approval_kit import Client, Trust
 from github_guard.app import MAX_EGRESS_BODY, create_wsgi_app
 from github_guard.auth import LocalTokenAuthenticator
@@ -360,7 +357,7 @@ class PolicyEngineTests(unittest.TestCase):
         d_other = enabled_engine.evaluate(hook_payload(host="api.githubcopilot.com", path="/mcp", method="POST"))
         self.assertEqual(d_other["decision"]["type"], "Deny")
 
-    def test_chunked_transfer_encoding_without_content_length_in_wsgi_and_azure_functions(self):
+    def test_chunked_transfer_encoding_without_content_length_in_wsgi(self):
         agent_tok = secrets.token_urlsafe(32)
         egress_tok = secrets.token_urlsafe(32)
         enroll_tok = secrets.token_urlsafe(32)
@@ -453,36 +450,6 @@ class PolicyEngineTests(unittest.TestCase):
             chunk_size=1024,
         )
         self.assertEqual(status_big, 413)
-
-        # 3. Azure Functions bridge(): Transfer-Encoding: chunked, NO Content-Length -> 200 & 413.
-        az_req = func.HttpRequest(
-            method="POST",
-            url="https://github-guard.example.org/api/egress/github",
-            headers={
-                "Authorization": "Bearer " + egress_tok,
-                "Content-Type": "application/json",
-                "Transfer-Encoding": "chunked",
-            },
-            body=payload_bytes,
-        )
-        az_resp = function_app.bridge(wsgi_app, az_req)
-        self.assertEqual(az_resp.status_code, 200)
-        az_data = json.loads(az_resp.get_body().decode("utf-8"))
-        self.assertEqual(az_data["decision"]["type"], "Transform")
-        self.assertEqual(az_data["cacheTtlSeconds"], 0)
-
-        az_req_big = func.HttpRequest(
-            method="POST",
-            url="https://github-guard.example.org/api/egress/github",
-            headers={
-                "Authorization": "Bearer " + egress_tok,
-                "Content-Type": "application/json",
-                "Transfer-Encoding": "chunked",
-            },
-            body=oversized,
-        )
-        az_resp_big = function_app.bridge(wsgi_app, az_req_big)
-        self.assertEqual(az_resp_big.status_code, 413)
 
 
 if __name__ == "__main__":

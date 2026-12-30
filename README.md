@@ -39,7 +39,7 @@ docker pull ghcr.io/tkubica12/agent-github-guard:latest
 
 ### Azure Container Apps Express (`GITHUB_GUARD_MODE=azure`)
 
-Stateless deployment with no VNet, no Private Endpoints, no Secret volumes, and no Front Door using [deploy/aca-express.bicep](deploy/aca-express.bicep):
+Stateless deployment with no VNet, no Private Endpoints, no Secret volumes, and no Front Door using [deploy/main.bicep](deploy/main.bicep):
 
 - `Microsoft.App/managedEnvironments@2026-03-02-preview` (`environmentMode: 'Express'`) and `Microsoft.App/containerApps@2026-03-02-preview` (`0–4` replicas, `concurrentRequests: 30`, `0.5` vCPU / `1Gi`, readiness probe on `/api/healthz`).
 - User-Assigned Managed Identity (`AZURE_CLIENT_ID`) granted `Storage Blob Data Contributor` on a private Blob container (`GUARD_STORE_BLOB_URL`, no shared keys) and `Key Vault Secrets User` on Key Vault (`GITHUB_APP_PRIVATE_KEY_VAULT_URL` + `GITHUB_APP_PRIVATE_KEY_SECRET_NAME` fetched over data plane via UAMI), both with `publicNetworkAccess: 'Disabled'` behind an Enforced Network Security Perimeter.
@@ -74,10 +74,6 @@ Runs the same container image with Waitress and a local SQLite database (`BEGIN 
 
 Local mode uses `GITHUB_GUARD_MODE=local`, `GUARD_STORE_DB`, `GITHUB_APP_PRIVATE_KEY[_FILE]` or `GITHUB_APP_PRIVATE_KEY_BASE64[_FILE]`, three distinct 32–128 character URL-safe ASCII bearer tokens (`GITHUB_GUARD_AGENT_TOKEN[_FILE]`, `GITHUB_GUARD_EGRESS_TOKEN[_FILE]`, `GITHUB_GUARD_ENROLLMENT_TOKEN[_FILE]`), and a separate `APPROVAL_API_TOKEN[_FILE]`.
 
-### Azure Functions Flex Consumption
-
-Pre-built Linux x86_64 Python 3.12 Flex Consumption ZIP packages (`agent-github-guard-<tag>-flex.zip` + `SHA256SUMS.txt`) are published on [GitHub Releases](https://github.com/tkubica12/agent-github-guard/releases) and can be built locally with `python deploy/package.py`. Uses the same Azure environment variables above.
-
 ## Sandbox MCP Client
 
 Install `requirements-mcp.txt` inside the sandbox and run:
@@ -107,7 +103,7 @@ Run the full offline test suite (Python 3.12+):
 
 ```bash
 python -m venv .venv
-.venv/bin/pip install -r requirements.txt -r requirements-local.txt -r requirements-mcp.txt
+.venv/bin/pip install -r requirements.txt -r requirements-mcp.txt
 .venv/bin/python -m unittest discover -v
 ```
 

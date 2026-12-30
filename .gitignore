@@ -12,7 +12,6 @@ venv/
 *.key
 .env
 .env.*
-local.settings.json
 dist/
 build/
 *.egg-info/

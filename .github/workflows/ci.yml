@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test-and-package:
-    name: Unit tests & Flex Consumption ZIP
+  test:
+    name: Unit tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -31,20 +31,25 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --no-cache-dir --disable-pip-version-check \
-            -r requirements.txt -r requirements-local.txt -r requirements-mcp.txt
+            -r requirements.txt -r requirements-mcp.txt
 
       - name: Run offline unit tests
         run: python -m unittest discover -v
 
-      - name: Build and verify deterministic Flex Consumption ZIP
+  bicep:
+    name: Validate deploy/main.bicep
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and lint deploy/main.bicep
         run: |
-          python deploy/package.py \
-            --output dist/agent-github-guard-flex.zip \
-            --checksums dist/SHA256SUMS.txt
-          (cd dist && sha256sum -c SHA256SUMS.txt)
-          python deploy/package.py \
-            --output dist/agent-github-guard-flex-check.zip
-          cmp dist/agent-github-guard-flex.zip dist/agent-github-guard-flex-check.zip
+          az bicep build --file deploy/main.bicep --stdout > /dev/null
+          az bicep lint --file deploy/main.bicep
+          az bicep version
 
   docker:
     name: Docker build & smoke test
@@ -89,7 +94,7 @@ jobs:
           assert os.getenv('GITHUB_GUARD_BIND') == '0.0.0.0'
           assert not os.path.exists('/app/tests')
           assert not os.path.exists('/app/mcp_client')
-          assert not os.path.exists('/app/function_app.py')
+          assert not os.path.exists('/app/deploy')
           print('Container static smoke test passed (uid=10001, gid=10001)')
           "
 

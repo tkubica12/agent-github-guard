@@ -1,4 +1,4 @@
-"""Fail-closed configuration loader for Azure Container Apps, Azure Functions, and local/Docker runtimes."""
+"""Fail-closed configuration loader for Azure Container Apps and local/Docker runtimes."""
 
 import base64
 import binascii
@@ -149,7 +149,7 @@ def load_config(env: Mapping[str, str] | None = None) -> GuardConfig:
     env = os.environ if env is None else env
     raw_mode = env.get("GITHUB_GUARD_MODE", "").strip().lower()
     if not raw_mode:
-        mode = "azure" if (env.get("WEBSITE_HOSTNAME") or env.get("CONTAINER_APP_NAME")) else "local"
+        mode = "azure" if env.get("CONTAINER_APP_NAME") else "local"
     elif raw_mode in {"azure", "local"}:
         mode = raw_mode
     else:
